@@ -1,0 +1,24 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+.venv-*/
+
+# Jupyter autosaves
+.ipynb_checkpoints/
+
+# Rendered images
+figures/
+
+# benchmark example models and outputs
+benchmark/examples/models/
+benchmark/examples/out/
+
+# vast.ai credentials
+.env

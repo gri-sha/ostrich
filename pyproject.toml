@@ -1,0 +1,95 @@
+[project]
+name = "ostrich"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "graphviz>=0.21",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.21,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# the package is ostrich/ at the project root, not src/ostrich/
+module-root = ""
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+    "nbconvert>=7.17.2",
+    "ruff>=0.17.5",
+]
+# the baselines, every group has one CUDA version, on macOS both install the CPU versions
+bench-cu12 = [
+    "onnx",
+    "onnx2torch",
+    "onnxscript",
+    "torch",
+    "jax ; sys_platform == 'darwin'",
+    "jax[cuda12] ; sys_platform == 'linux'",
+    "onnxruntime ; sys_platform == 'darwin'",
+    "onnxruntime-gpu ; sys_platform == 'linux'",
+    "tensorrt-cu12 ; sys_platform == 'linux'",
+    "jaxonnxruntime>=0.3.0",
+    "absl-py>=2.5.1",
+    "pydot>=4.0.1",
+]
+bench-cu13 = [
+    "onnx",
+    "onnx2torch",
+    "onnxscript",
+    "torch",
+    "jax ; sys_platform == 'darwin'",
+    "jax[cuda13] ; sys_platform == 'linux'",
+    "onnxruntime ; sys_platform == 'darwin'",
+    "onnxruntime-gpu ; sys_platform == 'linux'",
+    "tensorrt-cu13 ; sys_platform == 'linux'",
+    "jaxonnxruntime>=0.3.0",
+    "absl-py>=2.5.1",
+    "pydot>=4.0.1",
+]
+
+[tool.uv]
+conflicts = [
+    [{ group = "bench-cu12" }, { group = "bench-cu13" }],
+]
+
+# torch and onnxruntime-gpu on pypi are built for CUDA 13, the CUDA 12 builds come from their own indexes
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu126", group = "bench-cu12", marker = "sys_platform == 'linux'" }]
+onnxruntime-gpu = [{ index = "onnxruntime-cuda-12", group = "bench-cu12" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "onnxruntime-cuda-12"
+url = "https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/"
+explicit = true
+
+[tool.ruff]
+line-length = 144
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes: unused imports/variables, undefined names
+    "I",   # import sorting
+    "N",   # pep8 naming
+    "B",   # bugbear: likely bugs (mutable default args, etc.)
+    "UP",  # pyupgrade: modern syntax for the target Python version
+]
+
+[tool.ruff.lint.isort]
+# the helpers next to the benchmark notebooks
+known-local-folder = ["common"]
+
+[tool.ruff.format]
+quote-style = "double"
