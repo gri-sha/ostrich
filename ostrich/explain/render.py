@@ -1,13 +1,24 @@
+from __future__ import annotations
+
 import html
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
 import graphviz
 
 from ostrich.explain import style
+from ostrich.ir.graph import Graph
+from ostrich.ir.operation import Operation
 from ostrich.system import find
 
-DIRECTIONS = {
+# tensor.py imports this file, see the same import in ostrich/ir/graph.py
+if TYPE_CHECKING:
+    from ostrich.core.tensor import Tensor
+
+Direction = Literal["down", "up", "right", "left"]
+
+DIRECTIONS: dict[str, str] = {
     "down": "TB",
     "up": "BT",
     "right": "LR",
@@ -16,15 +27,15 @@ DIRECTIONS = {
 
 
 def render(
-    graph,
-    direction="down",
-    path=None,
-    format="svg",
-    show_shapes=True,
-    show_parameters=True,
-    show_inputs=True,
-    view=False,
-):
+    graph: Graph,
+    direction: Direction = "down",
+    path: str | Path | None = None,
+    format: str = "svg",
+    show_shapes: bool = True,
+    show_parameters: bool = True,
+    show_inputs: bool = True,
+    view: bool = False,
+) -> graphviz.Digraph:
     # returns a graphviz.Digraph (jupyter displays it)
     # path: also save it as an image, view: open it in the system image viewer
     if direction not in DIRECTIONS:
@@ -51,7 +62,7 @@ def render(
     )
 
     # node names follow the topological order, so the same graph always gives the same dot code
-    names = {}
+    names: dict[int, str] = {}
     for index, tensor in enumerate(graph.tensors):
         names[id(tensor)] = f"t{index}"
     output_ids = {id(tensor) for tensor in graph.outputs}
@@ -65,7 +76,7 @@ def render(
 
         # the label of an output is shown on its output node, not twice
         show_label = id(tensor) not in output_ids
-        _add_operation_node(dot, name, tensor, show_shapes, show_parameters, show_label)
+        _add_operation_node(dot, name, tensor, tensor.operation, show_shapes, show_parameters, show_label)
         input_names = tensor.operation.inputs
         for input_name, parent in zip(input_names, tensor.prev, strict=True):
             if parent.operation is None and not show_inputs:
@@ -89,7 +100,7 @@ def render(
     return dot
 
 
-def _save(dot, path, format):
+def _save(dot: graphviz.Digraph, path: str | Path, format: str) -> Path:
     if not find("graphviz_dot")["found"]:
         raise RuntimeError("the graphviz program is not installed: brew install graphviz (macOS), apt install graphviz (linux)")
     path = Path(path)
@@ -108,13 +119,15 @@ def _save(dot, path, format):
 # ---------- node labels, written as graphviz html-like labels
 
 
-def _add_operation_node(dot, name, tensor, show_shapes, show_parameters, show_label):
-    operation = tensor.operation
+def _add_operation_node(
+    dot: graphviz.Digraph, name: str, tensor: Tensor, operation: Operation, show_shapes: bool, show_parameters: bool, show_label: bool
+) -> None:
+    # operation is tensor.operation, passed separately because the caller already checked that it is not None
     fill = style.fill_color(operation)
     color = style.text_color(fill)
 
     # every line is a list of (text, bold) pieces
-    title = [(operation.name, True)]
+    title: list[tuple[str, bool]] = [(operation.name, True)]
     if tensor.label and show_label:
         title.append((" " + tensor.label, False))
     lines = [title]
@@ -143,7 +156,7 @@ def _add_operation_node(dot, name, tensor, show_shapes, show_parameters, show_la
     dot.node(name, label=label, shape="plain")
 
 
-def _add_tensor_node(dot, name, tensor, default_label, show_shapes, is_output):
+def _add_tensor_node(dot: graphviz.Digraph, name: str, tensor: Tensor, default_label: str, show_shapes: bool, is_output: bool) -> None:
     fill = style.OUTPUT_COLOR if is_output else style.INPUT_COLOR
     color = style.text_color(fill)
     lines = [[(tensor.label or default_label, True)]]
@@ -167,7 +180,7 @@ def _add_tensor_node(dot, name, tensor, default_label, show_shapes, is_output):
     )
 
 
-def _longest_line(lines):
+def _longest_line(lines: list[list[tuple[str, bool]]]) -> int:
     # number of characters in the longest line
     longest = 0
     for line in lines:
@@ -176,7 +189,7 @@ def _longest_line(lines):
     return longest
 
 
-def _text(value, color, bold=False):
+def _text(value: str, color: str, bold: bool = False) -> str:
     # every piece of text goes through here, so all of it has the same font
     # the size comes from the node's fontsize: POINT-SIZE here would round 7.5 down to 7
     content = _escape(value)
@@ -185,10 +198,10 @@ def _text(value, color, bold=False):
     return f'<FONT FACE="{style.FONT}" COLOR="{color}">{content}</FONT>'
 
 
-def _shape_text(tensor):
+def _shape_text(tensor: Tensor) -> str:
     shape = "×".join(str(size) for size in tensor.shape) or "scalar"
     return f"{shape} {tensor.dtype.value}"
 
 
-def _escape(value):
+def _escape(value: str) -> str:
     return html.escape(str(value))

@@ -27,6 +27,7 @@ from ostrich.core.tensor import (
 )
 from ostrich.explain.render import render
 from ostrich.ir.graph import Graph
+from ostrich.onnx import load_onnx
 from ostrich.system import sys_info
 
 # shortcuts, so that one can write ostr.float32 instead of ostr.DType.float32
@@ -50,6 +51,7 @@ __all__ = [
     "from_numpy",
     "from_torch",
     "from_buffer",
+    "load_onnx",
     # operations that are functions, the others are tensor methods and operators
     "conv2d",
     "max_pool2d",

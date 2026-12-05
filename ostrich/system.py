@@ -16,9 +16,11 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
+from typing import Any
 
 
-def _run(command):
+def _run(command: list[str]) -> str | None:
     # output of a program (stdout + stderr), None if it can't be run
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=30)
@@ -29,7 +31,7 @@ def _run(command):
     return result.stdout + result.stderr
 
 
-def _search(pattern, text):
+def _search(pattern: str, text: str | None) -> str | None:
     if text is None:
         return None
     match = re.search(pattern, text)
@@ -38,11 +40,11 @@ def _search(pattern, text):
     return match.group(1)
 
 
-def _not_found():
+def _not_found() -> dict[str, Any]:
     return {"found": False, "version": None, "path": None}
 
 
-def _cuda_home():
+def _cuda_home() -> str | None:
     for variable in ["CUDA_HOME", "CUDA_PATH"]:
         if os.environ.get(variable):
             return os.environ[variable]
@@ -55,8 +57,8 @@ def _cuda_home():
     return None
 
 
-def _include_folders():
-    folders = []
+def _include_folders() -> list[str]:
+    folders: list[str] = []
     for variable in ["CPATH", "CPLUS_INCLUDE_PATH", "C_INCLUDE_PATH"]:
         for folder in os.environ.get(variable, "").split(":"):
             if folder:
@@ -69,8 +71,8 @@ def _include_folders():
     return folders
 
 
-def _library_folders():
-    folders = []
+def _library_folders() -> list[str]:
+    folders: list[str] = []
     for folder in os.environ.get("LD_LIBRARY_PATH", "").split(":"):
         if folder:
             folders.append(folder)
@@ -87,7 +89,7 @@ def _library_folders():
     return folders
 
 
-def _find_file(folders, name):
+def _find_file(folders: list[str], name: str) -> str | None:
     for folder in folders:
         path = os.path.join(folder, name)
         if os.path.isfile(path):
@@ -95,20 +97,23 @@ def _find_file(folders, name):
     return None
 
 
-def _read_defines(header, names):
-    # values of the #define NAME VALUE lines of a header
+def _read_defines(header: str, names: list[str]) -> list[str] | None:
+    # values of the #define NAME VALUE lines of a header, None if any of them is missing
     with open(header) as file:
         text = file.read()
-    values = []
+    values: list[str] = []
     for name in names:
-        values.append(_search(rf"#define\s+{name}\s+(\d+)", text))
+        value = _search(rf"#define\s+{name}\s+(\d+)", text)
+        if value is None:
+            return None
+        values.append(value)
     return values
 
 
 # programs
 
 
-def _tool(program, version_pattern, version_flag="--version"):
+def _tool(program: str, version_pattern: str, version_flag: str = "--version") -> dict[str, Any]:
     path = shutil.which(program)
     cuda_home = _cuda_home()
     if path is None and cuda_home is not None and os.path.isfile(os.path.join(cuda_home, "bin", program)):
@@ -119,7 +124,7 @@ def _tool(program, version_pattern, version_flag="--version"):
     return {"found": True, "version": version, "path": path}
 
 
-def _nvcc():
+def _nvcc() -> dict[str, Any]:
     info = _tool("nvcc", r"release ([\d.]+)")
     info["cuda_home"] = _cuda_home()
     return info
@@ -128,7 +133,7 @@ def _nvcc():
 # python packages
 
 
-def _package(names):
+def _package(names: list[str]) -> dict[str, Any]:
     # a package can be published under several names, e.g. onnxruntime and onnxruntime-gpu
     for name in names:
         try:
@@ -141,7 +146,7 @@ def _package(names):
 # machine
 
 
-def _ostrich():
+def _ostrich() -> dict[str, Any]:
     return {
         "found": True,
         "version": importlib.metadata.version("ostrich"),
@@ -149,7 +154,7 @@ def _ostrich():
     }
 
 
-def _os():
+def _os() -> dict[str, Any]:
     machine = platform.machine()
     if platform.system() == "Darwin":
         return {"found": True, "version": platform.mac_ver()[0], "path": None, "name": "macOS", "machine": machine}
@@ -162,15 +167,15 @@ def _os():
     return {"found": True, "version": platform.release(), "path": None, "name": platform.system(), "machine": machine}
 
 
-def _python():
+def _python() -> dict[str, Any]:
     return {"found": True, "version": platform.python_version(), "path": sys.executable}
 
 
-def _gpu():
+def _gpu() -> dict[str, Any]:
     if shutil.which("nvidia-smi") is None:
         return {"found": False, "version": None, "path": None, "devices": []}
     output = _run(["nvidia-smi", "--query-gpu=name,compute_cap,memory.total", "--format=csv,noheader"])
-    devices = []
+    devices: list[dict[str, str]] = []
     if output is not None:
         for line in output.splitlines():
             if not line.strip():
@@ -183,7 +188,7 @@ def _gpu():
 # CUDA libraries
 
 
-def _cuda_driver():
+def _cuda_driver() -> dict[str, Any]:
     path = _find_file(_library_folders(), "libcuda.so.1")
     if path is None or shutil.which("nvidia-smi") is None:
         return {"found": False, "version": None, "path": path, "max_cuda_version": None}
@@ -193,7 +198,7 @@ def _cuda_driver():
     return {"found": True, "version": version, "path": path, "max_cuda_version": max_cuda_version}
 
 
-def _cuda_library(header_name, library_name, read_version):
+def _cuda_library(header_name: str, library_name: str, read_version: Callable[[str], str | None]) -> dict[str, Any]:
     # found only if both are there: nvcc needs the header to compile and the library to link
     header = _find_file(_include_folders(), header_name)
     library = _find_file(_library_folders(), library_name)
@@ -203,48 +208,49 @@ def _cuda_library(header_name, library_name, read_version):
     return {"found": header is not None and library is not None, "version": version, "path": library, "header": header}
 
 
-def _cuda_runtime_version(header):
+def _cuda_runtime_version(header: str) -> str | None:
     # e.g. 12040 means 12.4
-    [number] = _read_defines(header, ["CUDART_VERSION"])
-    if number is None:
+    values = _read_defines(header, ["CUDART_VERSION"])
+    if values is None:
         return None
-    return f"{int(number) // 1000}.{int(number) % 1000 // 10}"
+    number = int(values[0])
+    return f"{number // 1000}.{number % 1000 // 10}"
 
 
-def _cublas_version(header):
+def _cublas_version(header: str) -> str | None:
     # cublasLt.h has no version, cublas_api.h next to it has
     api_header = os.path.join(os.path.dirname(header), "cublas_api.h")
     if not os.path.isfile(api_header):
         return None
     parts = _read_defines(api_header, ["CUBLAS_VER_MAJOR", "CUBLAS_VER_MINOR", "CUBLAS_VER_PATCH"])
-    if None in parts:
+    if parts is None:
         return None
     return ".".join(parts)
 
 
-def _cudnn_version(header):
+def _cudnn_version(header: str) -> str | None:
     parts = _read_defines(header, ["CUDNN_MAJOR", "CUDNN_MINOR", "CUDNN_PATCHLEVEL"])
-    if None in parts:
+    if parts is None:
         return None
     return ".".join(parts)
 
 
-def _nvrtc_version(header):
+def _nvrtc_version(header: str) -> str | None:
     # nvrtc.h has no version, nvrtc comes with the toolkit, so it has the version of nvcc
     return find("nvcc")["version"]
 
 
-def _cudnn_frontend():
+def _cudnn_frontend() -> dict[str, Any]:
     # header only library, nothing to link
     header = _find_file(_include_folders(), "cudnn_frontend_version.h")
     if header is None:
         return _not_found()
     parts = _read_defines(header, ["CUDNN_FRONTEND_MAJOR_VERSION", "CUDNN_FRONTEND_MINOR_VERSION", "CUDNN_FRONTEND_PATCH_VERSION"])
-    version = None if None in parts else ".".join(parts)
+    version = None if parts is None else ".".join(parts)
     return {"found": True, "version": version, "path": os.path.dirname(header)}
 
 
-_CHECKS = {
+_CHECKS: dict[str, Callable[[], dict[str, Any]]] = {
     # machine
     "ostrich": _ostrich,
     "os": _os,
@@ -275,10 +281,10 @@ _CHECKS = {
     "tf2onnx": lambda: _package(["tf2onnx"]),
 }
 
-_sys_info_cache = {}
+_sys_info_cache: dict[str, dict[str, Any]] = {}
 
 
-def find(name):
+def find(name: str) -> dict[str, Any]:
     if name not in _CHECKS:
         raise ValueError(f"unknown component {name!r}, known ones: {', '.join(_CHECKS)}")
     if name not in _sys_info_cache:
@@ -286,9 +292,9 @@ def find(name):
     return _sys_info_cache[name]
 
 
-def sys_info():
+def sys_info() -> dict[str, dict[str, Any]]:
     # everything ostrich knows about the machine, e.g. to save next to benchmark results
-    info = {}
+    info: dict[str, dict[str, Any]] = {}
     for name in _CHECKS:
         info[name] = find(name)
     return info

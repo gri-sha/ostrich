@@ -13,10 +13,10 @@ It is built from [`docker/Dockerfile`](../../docker/Dockerfile) by GitHub Action
 
 ## Rent a machine
 
-CUDA 13 needs a host driver >= 580:
+CUDA 13 needs a host driver >= 580 and a GPU from Turing on (compute capability >= 7.5):
 
 ```sh
-uvx vastai search offers 'cuda_vers>=13.0 reliability>0.98 inet_down>500 disk_space>=60'
+uvx vastai search offers 'cuda_vers>=13.0 compute_cap>=750 reliability>0.98 inet_down>500 disk_space>=60'
 ```
 
 Then start the template on the chosen offer, from the website or with `uvx vastai create instance`.

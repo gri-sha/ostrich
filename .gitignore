@@ -22,3 +22,6 @@ benchmark/examples/out/
 
 # vast.ai credentials
 .env
+
+# onnx models downloaded by the tests
+tests/models/

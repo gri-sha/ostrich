@@ -14,7 +14,7 @@ from ostrich.ir import operation as op
 # fill color of the nodes, keys are operation classes
 # a base class covers all its subclasses unless a subclass has its own entry,
 # e.g. AddConst uses the ElementwiseConst color
-OPERATION_COLORS = {
+OPERATION_COLORS: dict[type[op.Operation], str] = {
     # elementwise: blue
     op.ElementwiseBinary: "#8fbce6",
     op.BatchNorm: "#aacbec",
@@ -54,39 +54,40 @@ NODE_PADDING = 3  # space between the text and the border of a node, in points
 PNG_DPI = 200
 
 
-def text_width(num_characters):
+def text_width(num_characters: int) -> int:
     # exact width in points, possible because the font is monospace
     return math.ceil(num_characters * CHAR_WIDTH * FONT_SIZE)
 
 
-def fill_color(operation):
+def fill_color(operation: op.Operation) -> str:
     # walks from the class itself up to its base classes and takes the first match
     for cls in type(operation).__mro__:
-        if cls in OPERATION_COLORS:
-            return OPERATION_COLORS[cls]
+        color = OPERATION_COLORS.get(cls)
+        if color is not None:
+            return color
     return DEFAULT_COLOR
 
 
 # ---------- colors derived from the fill
 
 
-def text_color(fill):
+def text_color(fill: str) -> str:
     if _is_light(fill):
         return _mix(fill, "#000000", 0.78)
     return _mix(fill, "#ffffff", 0.88)
 
 
-def border_color(fill):
+def border_color(fill: str) -> str:
     return _mix(fill, "#000000", 0.35)
 
 
-def _is_light(color):
+def _is_light(color: str) -> bool:
     red, green, blue = _to_rgb(color)
     # perceived brightness, green looks brighter than red and blue
     return 0.299 * red + 0.587 * green + 0.114 * blue > 150
 
 
-def _mix(color, other, amount):
+def _mix(color: str, other: str, amount: float) -> str:
     # amount = 0 gives color, amount = 1 gives other
     result = []
     for channel, other_channel in zip(_to_rgb(color), _to_rgb(other), strict=True):
@@ -94,5 +95,5 @@ def _mix(color, other, amount):
     return "#" + "".join(f"{channel:02x}" for channel in result)
 
 
-def _to_rgb(color):
+def _to_rgb(color: str) -> tuple[int, int, int]:
     return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)

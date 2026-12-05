@@ -36,3 +36,30 @@ uv add git+https://github.com/gri-sha/ostrich.git
 **Note:** Rendering graphs needs the Graphviz `dot` program (`brew install graphviz` on macOS,
 `apt install graphviz` on Linux).
 
+## Documentation
+
+From the repository root, install the dev dependencies (including Sphinx and Alabaster):
+
+```sh
+uv sync --locked --inexact
+```
+
+Build HTML from `docs/`, treating warnings as errors:
+
+```sh
+.venv/bin/sphinx-build -b html -W docs docs/build/html
+```
+
+Serve the generated HTML locally:
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory docs/build/html
+```
+
+Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) for the quickstart and API reference.
+
+### GitHub Pages
+
+When ready to publish, set **Settings → Pages → Source** to **GitHub Actions**.
+Then run **Actions → Deploy docs → Run workflow** on `main`. The workflow runs
+only when started manually.

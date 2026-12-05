@@ -18,9 +18,13 @@ module-root = ""
 
 [dependency-groups]
 dev = [
+    "alabaster>=1.0",
     "ipykernel>=7.4.0",
     "nbconvert>=7.17.2",
+    "pytest>=9.2.0",
     "ruff>=0.17.5",
+    "sphinx>=8.2",
+    "ty>=1.1.0",
 ]
 # the baselines, every group has one CUDA version, on macOS both install the CPU versions
 bench-cu12 = [
@@ -93,3 +97,8 @@ known-local-folder = ["common"]
 
 [tool.ruff.format]
 quote-style = "double"
+
+# type checker, the python version comes from requires-python
+[tool.ty.src]
+# only the package for now, tests and benchmarks use onnx, numpy and torch untyped
+include = ["ostrich"]
