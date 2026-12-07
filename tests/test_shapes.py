@@ -21,6 +21,9 @@ def t(*shape):
         (lambda: t(2, 3) + t(3), (2, 3)),
         (lambda: t(4, 1, 3) * t(2, 1), (4, 2, 3)),
         (lambda: t(2, 3) * 2.0, (2, 3)),
+        # a size 1 takes the other size, so an empty dim stays empty, like numpy
+        (lambda: t(0, 3) + t(1, 3), (0, 3)),
+        (lambda: t(1, 3) + t(0, 1), (0, 3)),
         (lambda: t(2, 3).relu(), (2, 3)),
         # reductions, positive and negative axes
         (lambda: t(2, 3, 4).sum(0), (3, 4)),
@@ -33,6 +36,7 @@ def t(*shape):
         (lambda: t(2, 3) @ t(3, 4), (2, 4)),
         (lambda: t(8, 2, 3) @ t(3, 4), (8, 2, 4)),
         (lambda: t(8, 1, 2, 3) @ t(5, 3, 4), (8, 5, 2, 4)),
+        (lambda: t(0, 2, 3) @ t(1, 3, 4), (0, 2, 4)),
         # convolution and pooling
         (lambda: ostr.conv2d(t(1, 3, 32, 32), t(16, 3, 3, 3)), (1, 16, 30, 30)),
         (lambda: ostr.conv2d(t(1, 3, 32, 32), t(16, 3, 3, 3), stride=2, padding=1), (1, 16, 16, 16)),
@@ -80,8 +84,30 @@ def test_valid_shapes(build, expected):
         pytest.param(lambda: ostr.conv2d(t(1, 3, 2, 2), t(16, 3, 5, 5)), id="conv2d kernel larger than input"),
         pytest.param(lambda: ostr.max_pool2d(t(1, 3, 2, 2), 5), id="pool kernel larger than input"),
         pytest.param(lambda: ostr.conv2d(t(1, 3, 8, 8), t(16, 3, 3, 5)), id="conv2d non-square kernel"),
+        # invalid sizes of tensors and windows
+        pytest.param(lambda: ostr.zeros((-2, -3)), id="negative sizes"),
+        pytest.param(lambda: ostr.input((2, -1)), id="negative size of an input"),
+        pytest.param(lambda: ostr.max_pool2d(t(1, 1, 4, 4), 0, stride=1), id="pool kernel 0"),
+        pytest.param(lambda: ostr.max_pool2d(t(1, 1, 4, 4), 2, stride=0), id="pool stride 0"),
+        pytest.param(lambda: ostr.avg_pool2d(t(1, 1, 4, 4), 2, padding=-1), id="pool negative padding"),
+        pytest.param(lambda: ostr.conv2d(t(1, 1, 4, 4), t(1, 1, 2, 2), stride=0), id="conv2d stride 0"),
+        pytest.param(lambda: ostr.conv2d(t(1, 1, 4, 4), t(1, 1, 2, 2), padding=-1), id="conv2d negative padding"),
+        pytest.param(lambda: ostr.conv2d(t(1, 1, 4, 4), t(1, 1, 0, 0)), id="conv2d kernel 0"),
     ],
 )
 def test_invalid_shapes(build):
     with pytest.raises(ValueError):
         build()
+
+
+@pytest.mark.parametrize("shape", [(2.5,), (2, "3"), (True, 2)])
+def test_sizes_must_be_integers(shape):
+    with pytest.raises(TypeError, match="must be integers"):
+        ostr.zeros(shape)
+
+
+def test_numpy_integer_sizes():
+    np = pytest.importorskip("numpy")
+    shape = ostr.zeros((np.int64(2), 3)).shape
+    assert shape == (2, 3)
+    assert type(shape[0]) is int

@@ -1,0 +1,39 @@
+/* the sidebar (_templates/contents.html), at the size of the text of the page (alabaster's font_size) */
+
+/* the gray of inline code (alabaster: code { background-color: #ecf0f3 }),
+   border-box keeps the padding inside the sidebar_width set in conf.py */
+div.sphinxsidebar {
+    font-size: 17px;
+    background-color: #ecf0f3;
+    padding: 20px;
+    box-sizing: border-box;
+}
+
+/* "Contents" as big as the section titles of the page, like Install (alabaster: div.body h2 { font-size: 180% }) */
+div.sphinxsidebar h3 {
+    font-size: 180%;
+}
+
+/* the gray goes from the top of the window to the end of the sidebar's contents:
+   alabaster's 30px margin above the page moves inside the sidebar (30px + its 20px padding)
+   and above the text, so the text stays where it was,
+   only above 1040px (page_width): below it alabaster puts the sidebar under the text */
+@media screen and (min-width: 1041px) {
+    div.document {
+        margin-top: 0;
+    }
+
+    div.sphinxsidebar {
+        padding-top: 50px;
+    }
+
+    div.bodywrapper {
+        padding-top: 30px;
+    }
+}
+
+/* sphinx's base styles remove the bullets of sidebar lists and alabaster their indentation */
+div.sphinxsidebar div.contents ul {
+    list-style: disc;
+    padding-left: 1.2em;
+}

@@ -21,8 +21,27 @@ class Operation:
     kind: ClassVar[OperationKind]
     inputs: ClassVar[tuple[str, ...]] = ()  # names of the tensor inputs, in order
 
+    # set by freeze(), the class value is the default for every operation
+    _frozen: ClassVar[bool] = False
+
     def __init__(self, label: str = "") -> None:
         self.label = label
+
+    def freeze(self) -> None:
+        # called by the tensor that uses the operation: its parameters decide the output shape, so they can't change anymore,
+        # subclasses set their parameters in __init__, so freezing can't happen there
+        self.__dict__["_frozen"] = True
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if self._frozen and name != "label":
+            raise AttributeError(f"{self.name} is part of a graph, its {name} can't change")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name: str) -> None:
+        # deleting a parameter would break the graph as much as changing it
+        if self._frozen:
+            raise AttributeError(f"{self.name} is part of a graph, its {name} can't be deleted")
+        super().__delattr__(name)
 
     @property
     def num_inputs(self) -> int:
@@ -222,6 +241,17 @@ def _window_output_size(name: str, size: int, kernel_size: int, stride: int, pad
     return output_size
 
 
+def _check_window(name: str, kernel_size: int, stride: int, padding: int) -> None:
+    # checked when the operation is created: a kernel of 0 makes the output larger than the input,
+    # a stride of 0 divides by zero in _window_output_size
+    if kernel_size < 1:
+        raise ValueError(f"{name}: kernel size must be at least 1, got {kernel_size}")
+    if stride < 1:
+        raise ValueError(f"{name}: stride must be at least 1, got {stride}")
+    if padding < 0:
+        raise ValueError(f"{name}: padding must be at least 0, got {padding}")
+
+
 def _check_rank_4(name: str, shape: Shape) -> None:
     if len(shape) != 4:
         raise ValueError(f"{name} expects an input of shape (N, C, H, W), got {shape}")
@@ -234,6 +264,8 @@ class Conv2d(Operation):
     inputs = ("x", "weight")
 
     def __init__(self, stride: int = 1, padding: int = 0, label: str = "") -> None:
+        # the kernel size comes from the weight, it is checked in infer_shape
+        _check_window("conv2d", 1, stride, padding)
         super().__init__(label)
         self.stride = stride
         self.padding = padding
@@ -251,6 +283,7 @@ class Conv2d(Operation):
             raise ValueError(f"conv2d: input has {c} channels, weight expects {weight_c}")
         if r != s:
             raise ValueError(f"conv2d supports only square kernels, got {r}x{s}")
+        _check_window("conv2d", r, self.stride, self.padding)
         h_out = _window_output_size("conv2d", h, r, self.stride, self.padding)
         w_out = _window_output_size("conv2d", w, r, self.stride, self.padding)
         return (n, k, h_out, w_out)
@@ -261,9 +294,11 @@ class Pool2d(Operation):
     inputs = ("x",)
 
     def __init__(self, kernel_size: int, stride: int | None = None, padding: int = 0, label: str = "") -> None:
+        stride = stride if stride is not None else kernel_size
+        _check_window(self.name, kernel_size, stride, padding)
         super().__init__(label)
         self.kernel_size = kernel_size
-        self.stride = stride if stride is not None else kernel_size
+        self.stride = stride
         self.padding = padding
 
     def parameters(self) -> dict[str, Any]:

@@ -1,6 +1,6 @@
 """onnx graph -> ostrich graph
 
-the weights are not read: every weight becomes a tensor backed by a lazy Buffer that points into the onnx file
+the weights are not read: every weight becomes a tensor backed by a lazy HostBuffer that points into the onnx file
 """
 
 from __future__ import annotations
@@ -10,9 +10,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ostrich.core.buffer import Buffer
 from ostrich.core.dtype import DType
-from ostrich.core.tensor import Tensor, avg_pool2d, batch_norm, conv2d, from_buffer, max_pool2d
+from ostrich.core.host_buffer import HostBuffer
+from ostrich.core.tensor import Tensor, avg_pool2d, batch_norm, conv2d, from_host_buffer, max_pool2d
 from ostrich.ir.graph import Graph
 from ostrich.onnx.proto import OnnxModel, OnnxNode, OnnxTensor, parse_model
 
@@ -23,35 +23,13 @@ class UnsupportedOpsError(NotImplementedError):
         super().__init__(f"{Path(path).name} uses ops that ostrich doesn't support yet: {', '.join(sorted(self.op_types))}")
 
 
-class ImportedModel:
-    # what load_onnx returns: the ostrich graph plus everything else read from the file
-    def __init__(
-        self, proto: OnnxModel, graph: Graph, inputs: dict[str, Tensor], outputs: dict[str, Tensor], weights: dict[str, Tensor]
-    ) -> None:
-        self.proto = proto  # the parsed file, see ostrich.onnx.proto.OnnxModel
-        self.graph = graph
-        self.inputs = inputs  # name -> Tensor without data, to be fed
-        self.outputs = outputs  # name -> Tensor
-        self.weights = weights  # name -> Tensor backed by a lazy Buffer
-        self.metadata = {
-            "ir_version": proto.ir_version,
-            "opset": dict(proto.opset_import),
-            "producer_name": proto.producer_name,
-            "producer_version": proto.producer_version,
-            "domain": proto.domain,
-            "model_version": proto.model_version,
-            "doc_string": proto.doc_string,
-            "graph_name": proto.graph.name if proto.graph is not None else "",
-            "metadata_props": dict(proto.metadata_props),
-        }
-
-    def __repr__(self) -> str:
-        operations = len(self.graph.operations())
-        return f"ImportedModel(inputs={list(self.inputs)}, outputs={list(self.outputs)}, weights={len(self.weights)}, operations={operations})"
-
-
-def load_onnx(path: str | Path, input_shapes: dict[str, Any] | None = None) -> ImportedModel:
+def load_onnx(path: str | Path, input_shapes: dict[str, Any] | None = None) -> Graph:
+    # the graph of the onnx file, its tensors are labeled with their onnx names:
+    #  - graph.inputs(): the onnx inputs, without values
+    #  - graph.weights(): the onnx initializers, with lazy buffers that point into the file
+    #  - graph.outputs: the onnx outputs, in the order of the file
     # input_shapes: {input name: shape}, needed when an input has symbolic dims like "batch_size"
+    # the rest of the file (producer, opset, metadata) is not part of the graph, see ostrich.onnx.parse_model
     proto = parse_model(path)
     importer = _Importer(proto, input_shapes or {})
     return importer.run()
@@ -67,10 +45,9 @@ class _Importer:
         self.input_shapes = input_shapes
         self.tensors: dict[str, Tensor] = {}  # onnx value name -> ostrich Tensor
         self.constants: dict[str, OnnxTensor] = {}  # onnx value name -> OnnxTensor that is not a float tensor, e.g. the shape of a Reshape
-        self.weights: dict[str, Tensor] = {}
-        self.inputs: dict[str, Tensor] = {}
+        self.inputs: list[str] = []  # names of the onnx inputs that are not weights, in file order
 
-    def run(self) -> ImportedModel:
+    def run(self) -> Graph:
         self.check_ops()
         self.add_initializers()
         self.add_inputs()
@@ -86,11 +63,8 @@ class _Importer:
                 _check_shape(node, output.shape, expected_shapes[name])
             self.tensors[name] = output
 
-        outputs = {}
-        for info in self.graph.outputs:
-            outputs[info.name] = self.tensor(info.name)
-        graph = Graph(list(outputs.values()))
-        return ImportedModel(self.proto, graph, self.inputs, outputs, self.weights)
+        # the inputs as the file declares them, in its order and with the unused ones, so binding them by position works
+        return Graph([self.tensor(info.name) for info in self.graph.outputs], [self.tensors[name] for name in self.inputs])
 
     def check_ops(self) -> None:
         # one error with every unsupported op, not just the first one
@@ -110,12 +84,11 @@ class _Importer:
                 continue
             dtype = DType.from_onnx(onnx_tensor.data_type)
             if onnx_tensor.file is not None:
-                buffer = Buffer.from_file(dtype, onnx_tensor.file, onnx_tensor.offset, onnx_tensor.nbytes)
+                buffer = HostBuffer.from_file(dtype, onnx_tensor.file, onnx_tensor.offset, onnx_tensor.nbytes)
             else:
-                buffer = Buffer.from_bytes(onnx_tensor.read_bytes(), dtype)
-            tensor = from_buffer(tuple(onnx_tensor.dims), buffer, label=onnx_tensor.name)
+                buffer = HostBuffer.from_bytes(onnx_tensor.read_bytes(), dtype)
+            tensor = from_host_buffer(tuple(onnx_tensor.dims), buffer, label=onnx_tensor.name)
             self.tensors[onnx_tensor.name] = tensor
-            self.weights[onnx_tensor.name] = tensor
 
     def add_inputs(self) -> None:
         names = set()
@@ -132,13 +105,12 @@ class _Importer:
             for dim in shape:
                 if not isinstance(dim, int):
                     raise ValueError(f"input {info.name!r} has the symbolic dim {dim!r} in {info.shape}, give its shape with input_shapes")
-            tensor = Tensor(dtype=DType.from_onnx(info.elem_type), label=info.name)
-            tensor.shape = tuple(shape)
+            tensor = Tensor(shape, DType.from_onnx(info.elem_type), label=info.name)
             self.tensors[info.name] = tensor
-            self.inputs[info.name] = tensor
+            self.inputs.append(info.name)
         for name in self.input_shapes:
             if name not in names:
-                raise ValueError(f"input_shapes has {name!r}, but the model's inputs are {list(self.inputs)}")
+                raise ValueError(f"input_shapes has {name!r}, but the model's inputs are {self.inputs}")
 
     def onnx_shapes(self) -> dict[str, list[int | str | None]]:
         # the shapes onnx stores for intermediate values and outputs, every computed shape is checked against them
@@ -217,6 +189,8 @@ def _same_value(node: OnnxNode, name: str, values: list[int]) -> int:
 def _convert_binary(node: OnnxNode, importer: _Importer, op: str) -> Tensor:
     a = importer.tensor(node.inputs[0])
     b = importer.tensor(node.inputs[1])
+    if importer.opset < 7:
+        b = _legacy_broadcast(node, a, b)
     if op == "Add":
         return a + b
     if op == "Sub":
@@ -224,6 +198,26 @@ def _convert_binary(node: OnnxNode, importer: _Importer, op: str) -> Tensor:
     if op == "Mul":
         return a * b
     return a / b
+
+
+def _legacy_broadcast(node: OnnxNode, a: Tensor, b: Tensor) -> Tensor:
+    # before opset 7 broadcasting is explicit: without broadcast=1 both shapes are equal,
+    # with broadcast=1 the dims of b match the dims of a starting at axis (by default the last ones),
+    # e.g. a (1, 2, 2), b (2,), axis=1: b goes along dim 1, one value per row, not per column,
+    # so b gets trailing 1s and the usual broadcasting (which aligns the last dims) does the rest
+    if not node.attributes.get("broadcast", 0):
+        if a.shape != b.shape:
+            raise ValueError(f"node {node.name!r} ({node.op_type}): shapes {a.shape} and {b.shape} differ without broadcast=1")
+        return b
+    axis = _normalize_axis(node.attributes.get("axis", len(a.shape) - len(b.shape)), len(a.shape))
+    matched = a.shape[axis : axis + len(b.shape)]
+    fits = axis >= 0 and len(matched) == len(b.shape)
+    if not fits or any(size_b not in (size_a, 1) for size_a, size_b in zip(matched, b.shape, strict=True)):
+        raise ValueError(f"node {node.name!r} ({node.op_type}): {b.shape} doesn't match {a.shape} at axis {axis}")
+    trailing = len(a.shape) - axis - len(b.shape)
+    if trailing == 0:
+        return b
+    return b.reshape(b.shape + (1,) * trailing)
 
 
 def _convert_add(importer: _Importer, node: OnnxNode) -> Tensor:

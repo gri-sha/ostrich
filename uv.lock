@@ -2386,7 +2386,9 @@ wheels = [
 name = "ostrich"
 version = "0.1.0"
 source = { editable = "." }
-dependencies = [
+
+[package.optional-dependencies]
+graphviz = [
     { name = "graphviz" },
 ]
 
@@ -2426,6 +2428,7 @@ bench-cu13 = [
 ]
 dev = [
     { name = "alabaster" },
+    { name = "graphviz" },
     { name = "ipykernel" },
     { name = "nbconvert" },
     { name = "pytest" },
@@ -2437,7 +2440,8 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "graphviz", specifier = ">=0.21" }]
+requires-dist = [{ name = "graphviz", marker = "extra == 'graphviz'", specifier = ">=0.21" }]
+provides-extras = ["graphviz"]
 
 [package.metadata.requires-dev]
 bench-cu12 = [
@@ -2471,6 +2475,7 @@ bench-cu13 = [
 ]
 dev = [
     { name = "alabaster", specifier = ">=1.0" },
+    { name = "graphviz", specifier = ">=0.21" },
     { name = "ipykernel", specifier = ">=7.4.0" },
     { name = "nbconvert", specifier = ">=7.17.2" },
     { name = "pytest", specifier = ">=9.2.0" },

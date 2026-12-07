@@ -11,8 +11,8 @@ from conftest import MODEL_NAMES, model_path  # noqa: E402
 from onnx import helper, numpy_helper  # noqa: E402
 from onnx_models import build_small_model  # noqa: E402
 
-from ostrich.core.buffer import Buffer  # noqa: E402
 from ostrich.core.dtype import DType  # noqa: E402
+from ostrich.core.host_buffer import HostBuffer  # noqa: E402
 from ostrich.onnx.proto import parse_model  # noqa: E402
 
 FLOAT_TYPES = (1, 10, 11)  # float32, float16, float64
@@ -51,12 +51,12 @@ def _check_value_infos(ours, theirs):
         assert info.shape == shape, info.name
 
 
-def _buffer(tensor):
-    # the buffer ostrich builds for a weight, lazy if the data is in a file
+def _host_buffer(tensor):
+    # the host buffer ostrich builds for a weight, lazy if the data is in a file
     dtype = DType.from_onnx(tensor.data_type)
     if tensor.is_in_file():
-        return Buffer.from_file(dtype, tensor.file, tensor.offset, tensor.nbytes)
-    return Buffer.from_bytes(tensor.data, dtype)
+        return HostBuffer.from_file(dtype, tensor.file, tensor.offset, tensor.nbytes)
+    return HostBuffer.from_bytes(tensor.data, dtype)
 
 
 def _sample_indices(count):
@@ -81,7 +81,7 @@ def _check_tensor(tensor, expected):
 
     expected_values = array.ravel().tolist()
     if tensor.data_type in FLOAT_TYPES:
-        values = _buffer(tensor).to_values()
+        values = _host_buffer(tensor).to_values()
     else:
         values = tensor.read_values()
     assert len(values) == len(expected_values), tensor.name
@@ -155,7 +155,7 @@ def test_weights_are_lazy(path):
     for tensor in parse_model(path).graph.initializers:
         if tensor.data_type not in FLOAT_TYPES or not tensor.is_in_file():
             continue
-        buffer = _buffer(tensor)
+        buffer = _host_buffer(tensor)
         assert not buffer.is_loaded()
         assert buffer.nbytes() == tensor.nbytes
         assert len(buffer) == math.prod(tensor.dims)
@@ -178,5 +178,5 @@ def test_small_model_details(tmp_path):
     # every tensor is in the .data file, one after the other
     for tensor in tensors.values():
         assert tensor.file == tmp_path / "small.onnx.data"
-    assert _buffer(tensors["half"]).to_values() == [0.5, -1.25, 3.0]
-    assert _buffer(tensors["double"]).to_values() == [1.0, -2.5, 1e-300, 7.0]
+    assert _host_buffer(tensors["half"]).to_values() == [0.5, -1.25, 3.0]
+    assert _host_buffer(tensors["double"]).to_values() == [1.0, -2.5, 1e-300, 7.0]

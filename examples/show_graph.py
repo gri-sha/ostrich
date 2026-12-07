@@ -11,4 +11,4 @@ y = (x @ weight + bias).relu().softmax()
 y.label = "probs"
 
 # view=True renders a png and opens it in the system image viewer (Preview on macOS)
-y.display(direction="down", view=True)
+y.graph.display(direction="down", view=True)

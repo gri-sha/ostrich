@@ -5,16 +5,17 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-import graphviz
-
 from ostrich.explain import style
-from ostrich.ir.graph import Graph
 from ostrich.ir.operation import Operation
 from ostrich.system import find
 
-# tensor.py imports this file, see the same import in ostrich/ir/graph.py
+# graph.py imports this file for Graph.display, see the same import in ostrich/ir/graph.py
+# graphviz is optional, render() imports it, print(graph) shows a graph as text without it
 if TYPE_CHECKING:
+    import graphviz
+
     from ostrich.core.tensor import Tensor
+    from ostrich.ir.graph import Graph
 
 Direction = Literal["down", "up", "right", "left"]
 
@@ -40,6 +41,9 @@ def render(
     # path: also save it as an image, view: open it in the system image viewer
     if direction not in DIRECTIONS:
         raise ValueError(f"direction must be one of {list(DIRECTIONS)}, got {direction!r}")
+    if not find("graphviz")["found"]:
+        raise RuntimeError("the graphviz package is not installed: uv add graphviz, or print(graph) to see the graph as text")
+    import graphviz
 
     dot = graphviz.Digraph()
     dot.attr(

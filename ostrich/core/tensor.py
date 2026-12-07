@@ -4,15 +4,11 @@ import ctypes
 import random
 import struct
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any
 
-import graphviz
-
-from ostrich.core.buffer import Buffer
 from ostrich.core.dtype import DType
-from ostrich.core.shape import Shape, num_elements
-from ostrich.explain.render import Direction, render
+from ostrich.core.host_buffer import HostBuffer
+from ostrich.core.shape import Shape, check_shape, num_elements
 from ostrich.ir import operation as op
 from ostrich.ir.graph import Graph
 
@@ -20,6 +16,8 @@ from ostrich.ir.graph import Graph
 def _flatten(value: float | list | tuple) -> tuple[Shape, list[float]]:
     # nested lists -> (shape, flat list of values), a scalar has shape ()
     if not isinstance(value, (list, tuple)):
+        if not _is_number(value):
+            raise TypeError(f"expected a number, got {value!r}")
         return (), [value]
     if len(value) == 0:
         return (0,), []
@@ -35,60 +33,81 @@ def _flatten(value: float | list | tuple) -> tuple[Shape, list[float]]:
 
 
 class Tensor:
+    # a tensor never changes after it is created: what computes it, its shape, dtype and data are fixed,
+    # they are read-only properties, only the label (a name for display) can change,
+    # so a graph built from a tensor stays valid and compiled graphs can share tensors with the original
     def __init__(
         self,
-        data: float | list | tuple | None = None,
-        dtype: DType | None = None,
+        shape: Sequence[int],
+        dtype: DType,
         prev: Sequence[Tensor] = (),
         operation: op.Operation | None = None,
+        host_buffer: HostBuffer | None = None,
         label: str = "",
     ) -> None:
-        self.buffer: Buffer | None = None
-        self.shape: Shape = ()
-        self.dtype = dtype if dtype is not None else DType.float32
-
-        if data is not None:
-            shape, values = _flatten(data)
-            if dtype is None:
-                # python float -> float64, other python types are not supported
-                for value in values:
-                    self.dtype = DType.from_python(type(value))
-            self.shape = shape
-            self.buffer = Buffer.from_values(values, self.dtype)
-
-        self.prev = tuple(prev)
-        self.operation = operation
+        self._shape: Shape = check_shape(shape)
+        if operation is None:
+            if prev:
+                raise ValueError("a tensor without an operation can't have inputs")
+        else:
+            if host_buffer is not None:
+                raise ValueError("the output of an operation has no host buffer, its values are computed")
+            # the same checks as for x + y: the operation must accept prev and give this shape and dtype
+            expected_shape, expected_dtype = _output_type(operation, prev)
+            if (self._shape, dtype) != (expected_shape, expected_dtype):
+                raise ValueError(f"{operation.name} gives {expected_dtype.value}{list(expected_shape)}, not {dtype.value}{list(self._shape)}")
+        if host_buffer is not None:
+            if host_buffer.dtype != dtype:
+                raise ValueError(f"tensor of {dtype.value} can't hold a host buffer of {host_buffer.dtype.value}")
+            if num_elements(self._shape) != len(host_buffer):
+                raise ValueError(f"shape {self._shape} needs {num_elements(self._shape)} values, host buffer has {len(host_buffer)}")
+        self._dtype = dtype
+        self._prev = tuple(prev)
+        self._operation = operation
+        self._host_buffer = host_buffer
+        self._graph: Graph | None = None  # built by the graph property on the first access
         self.label = label
+        if operation is not None:
+            # the operation's parameters decide the shape, they can't change anymore either
+            operation.freeze()
+
+    @property
+    def shape(self) -> Shape:
+        return self._shape
+
+    @property
+    def dtype(self) -> DType:
+        return self._dtype
+
+    @property
+    def prev(self) -> tuple[Tensor, ...]:
+        return self._prev
+
+    @property
+    def operation(self) -> op.Operation | None:
+        return self._operation
+
+    @property
+    def host_buffer(self) -> HostBuffer | None:
+        # the values of a weight in cpu memory, None for an input or the output of an operation
+        return self._host_buffer
 
     def __repr__(self) -> str:
         return f"Tensor(shape={self.shape}, dtype={self.dtype.value}, label={self.label!r})"
 
-    def compile(self, config):
-        pass
-
-    def compute(self):
-        pass
-
-    def convert_to(self, dtype: DType):
-        pass
-
     @property
     def graph(self) -> Graph:
-        # the graph that computes this tensor, built on each access by walking back from it
-        return Graph([self])
+        # the graph that computes this tensor, built on the first access by walking back from it,
+        # the same object afterwards: the tensor can't change, so the graph stays valid
+        # a property without a setter, so y.graph = x.graph is rejected
+        if self._graph is None:
+            self._graph = Graph([self])
+        return self._graph
 
-    def display(
-        self,
-        direction: Direction = "down",
-        path: str | Path | None = None,
-        format: str = "svg",
-        show_shapes: bool = True,
-        show_parameters: bool = True,
-        show_inputs: bool = True,
-        view: bool = False,
-    ) -> graphviz.Digraph:
-        # renders the graph that computes this tensor, see ostrich.explain.render.render
-        return render(self.graph, direction, path, format, show_shapes, show_parameters, show_inputs, view)
+    def rebuild_graph(self) -> Graph:
+        # drops the cached graph, with every compiled version stored in it, and builds it again
+        self._graph = None
+        return self.graph
 
     # ---------- arithmetic: tensor with tensor -> elementwise op, tensor with number -> const op
 
@@ -207,14 +226,20 @@ def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _apply(operation: op.Operation, *inputs: Tensor) -> Tensor:
-    # creates the lazy output tensor of an operation, nothing is computed
+def _output_type(operation: op.Operation, inputs: Sequence[Tensor]) -> tuple[Shape, DType]:
+    # the shape and dtype of the operation's output, raises if the inputs don't fit the operation
     if len(inputs) != operation.num_inputs:
         raise ValueError(f"{operation.name} expects {operation.num_inputs} inputs, got {len(inputs)}")
-    output = Tensor(prev=inputs, operation=operation)
-    output.shape = operation.infer_shape([tensor.shape for tensor in inputs])
-    output.dtype = operation.infer_dtype([tensor.dtype for tensor in inputs])
-    return output
+    shape = operation.infer_shape([tensor.shape for tensor in inputs])
+    dtype = operation.infer_dtype([tensor.dtype for tensor in inputs])
+    return shape, dtype
+
+
+def _apply(operation: op.Operation, *inputs: Tensor) -> Tensor:
+    # creates the lazy output tensor of an operation, nothing is computed
+    # the constructor checks the inputs again, inferring a shape costs nothing next to running the graph
+    shape, dtype = _output_type(operation, inputs)
+    return Tensor(shape, dtype, prev=inputs, operation=operation)
 
 
 # ---------- operations that are functions, not methods
@@ -236,30 +261,32 @@ def batch_norm(x: Tensor, mean: Tensor, var: Tensor, weight: Tensor, bias: Tenso
     return _apply(op.BatchNorm(eps), x, mean, var, weight, bias)
 
 
-def from_buffer(shape: Shape, buffer: Buffer, label: str = "") -> Tensor:
-    if num_elements(shape) != len(buffer):
-        raise ValueError(f"shape {shape} needs {num_elements(shape)} values, buffer has {len(buffer)}")
-    tensor = Tensor(dtype=buffer.dtype, label=label)
-    tensor.shape = tuple(shape)
-    tensor.buffer = buffer
-    return tensor
+def from_host_buffer(shape: Shape, host_buffer: HostBuffer, label: str = "") -> Tensor:
+    # the constructor checks that the host buffer has as many values as the shape
+    return Tensor(shape, host_buffer.dtype, host_buffer=host_buffer, label=label)
+
+
+# an input of the graph: only a shape and a dtype, no values, they are given when the graph runs
+# it hides python's input() only inside this file, which doesn't use it, users call it as ostr.input
+def input(shape: Shape, dtype: DType = DType.float32, label: str = "") -> Tensor:
+    return Tensor(shape, dtype, label=label)
 
 
 def zeros(shape: Shape, dtype: DType = DType.float32, label: str = "") -> Tensor:
-    buffer = Buffer(dtype, num_elements(shape))
-    return from_buffer(shape, buffer, label)
+    buffer = HostBuffer(dtype, num_elements(shape))
+    return from_host_buffer(shape, buffer, label)
 
 
 # samples from the normal distribution N(0, 1)
 def rand(shape: Shape, dtype: DType = DType.float32, label: str = "") -> Tensor:
-    buffer = Buffer(dtype, num_elements(shape))
-    array = buffer.load()
-    # each sample is written straight into the buffer's memory, without a list of python floats
+    # each sample is packed straight into bytes, without a list of python floats
     # random.gauss is kept so that random.seed() gives the same values
     packer = struct.Struct(dtype.struct_format())
-    for i in range(buffer.size):
-        packer.pack_into(array, i * packer.size, random.gauss(0.0, 1.0))
-    return from_buffer(shape, buffer, label)
+    count = num_elements(shape)
+    raw = bytearray(count * packer.size)
+    for i in range(count):
+        packer.pack_into(raw, i * packer.size, random.gauss(0.0, 1.0))
+    return from_host_buffer(shape, HostBuffer.from_bytes(raw, dtype), label)
 
 
 def const(shape: Shape, value: float, dtype: DType | None = None, label: str = "") -> Tensor:
@@ -267,12 +294,16 @@ def const(shape: Shape, value: float, dtype: DType | None = None, label: str = "
         dtype = DType.from_python(type(value))
     # the value is converted to bytes once and the bytes are repeated, -0.0 keeps its sign
     raw = struct.pack(dtype.struct_format(), value) * num_elements(shape)
-    return from_buffer(shape, Buffer.from_bytes(raw, dtype), label)
+    return from_host_buffer(shape, HostBuffer.from_bytes(raw, dtype), label)
 
 
 # creates a tensor from a python scalar or a nested list of scalars
 def from_python(value: float | list | tuple, dtype: DType | None = None, label: str = "") -> Tensor:
-    return Tensor(value, dtype, label=label)
+    shape, values = _flatten(value)
+    if dtype is None:
+        # python floats are 64-bit
+        dtype = DType.float64
+    return from_host_buffer(shape, HostBuffer.from_values(values, dtype), label)
 
 
 # copies the bytes of the torch tensor into memory the ostrich tensor owns, a gpu tensor is copied to the cpu first
@@ -284,9 +315,9 @@ def from_torch(torch_tensor: Any, dtype: DType | None = None, label: str = "") -
         dtype = DType.from_torch(torch_tensor.dtype)
     # to() converts the dtype only if needed, contiguous() puts the values in row-major order (e.g. after a transpose)
     torch_tensor = torch_tensor.to(dtype.to_torch()).contiguous()
-    buffer = Buffer(dtype, torch_tensor.numel())
+    buffer = HostBuffer(dtype, torch_tensor.numel())
     ctypes.memmove(buffer.address(), torch_tensor.data_ptr(), buffer.nbytes())
-    return from_buffer(tuple(torch_tensor.shape), buffer, label)
+    return from_host_buffer(tuple(torch_tensor.shape), buffer, label)
 
 
 # copies the bytes of the numpy array into memory the ostrich tensor owns
@@ -295,4 +326,4 @@ def from_numpy(array: Any, dtype: DType | None = None, label: str = "") -> Tenso
         dtype = DType.from_numpy(array.dtype)
     # astype converts the dtype (and a big-endian byte order) only if needed, tobytes copies the values in row-major order
     raw = array.astype(dtype.to_numpy(), copy=False).tobytes()
-    return from_buffer(tuple(array.shape), Buffer.from_bytes(raw, dtype), label)
+    return from_host_buffer(tuple(array.shape), HostBuffer.from_bytes(raw, dtype), label)

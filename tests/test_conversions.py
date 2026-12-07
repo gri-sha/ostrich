@@ -11,7 +11,7 @@ VALUES = [[1.5, -2.0, 3.25], [0.0, 4.0, -0.5]]
 
 
 def _values(tensor):
-    return tensor.buffer.to_values()
+    return tensor.host_buffer.to_values()
 
 
 # ---------- numpy
@@ -41,7 +41,7 @@ def test_from_numpy_converts_dtype():
     array = np.array(VALUES, dtype="float64")
     tensor = ostr.from_numpy(array, dtype=ostr.float32)
     assert tensor.dtype == ostr.float32
-    assert tensor.buffer.nbytes() == 6 * 4
+    assert tensor.host_buffer.nbytes() == 6 * 4
     assert _values(tensor) == array.flatten().tolist()
 
 
@@ -90,7 +90,7 @@ def test_from_torch_converts_dtype():
     source = torch.tensor(VALUES, dtype=torch.float64)
     tensor = ostr.from_torch(source, dtype=ostr.float32)
     assert tensor.dtype == ostr.float32
-    assert tensor.buffer.nbytes() == 6 * 4
+    assert tensor.host_buffer.nbytes() == 6 * 4
     assert _values(tensor) == source.flatten().tolist()
 
 
