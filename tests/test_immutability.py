@@ -1,17 +1,18 @@
 """tensors, operations and graphs don't change after they are created, only labels can"""
 
 import pytest
+from conftest import host_buffer
 
 import ostrich as ostr
 
 
-def _sum():
+def _sum() -> tuple[ostr.Tensor, ostr.Tensor]:
     x = ostr.zeros((2, 3), label="x")
     return x, x.sum(1)
 
 
 @pytest.mark.parametrize("name", ["shape", "dtype", "prev", "operation", "host_buffer", "graph"])
-def test_tensor_fields_are_read_only(name):
+def test_tensor_fields_are_read_only(name: str):
     x, y = _sum()
     for tensor in (x, y):
         with pytest.raises(AttributeError):
@@ -26,21 +27,21 @@ def test_tensor_label_can_change():
 
 def test_operation_frozen_once_used():
     _, y = _sum()
+    operation = y.operation
+    assert isinstance(operation, ostr.ir.operation.Sum)
     with pytest.raises(AttributeError, match="part of a graph"):
-        y.operation.axis = 0
+        operation.axis = 0
     with pytest.raises(AttributeError, match="can't be deleted"):
-        del y.operation.axis
-    assert y.operation.axis == 1
+        del operation.axis
+    assert operation.axis == 1
     assert y.shape == (2,)
-    y.operation.label = "renamed"
-    assert y.operation.label == "renamed"
+    operation.label = "renamed"
+    assert operation.label == "renamed"
 
 
 def test_operation_not_frozen_before_use():
     # the parameters are set in the constructor of each subclass, so freezing must wait until a tensor uses it
-    from ostrich.ir import operation as op
-
-    operation = op.Sum(axis=1)
+    operation = ostr.ir.operation.Sum(axis=1)
     operation.axis = 0
     assert operation.axis == 0
 
@@ -50,10 +51,11 @@ def test_graph_fields_are_read_only():
     graph = y.graph
     assert isinstance(graph.outputs, tuple)
     assert isinstance(graph.tensors, tuple)
+    # the type checker already refuses these assignments, the test checks that python does too
     with pytest.raises(AttributeError):
-        graph.outputs = ()
+        graph.outputs = ()  # ty: ignore[invalid-assignment]
     with pytest.raises(AttributeError):
-        graph.tensors = ()
+        graph.tensors = ()  # ty: ignore[invalid-assignment]
 
 
 def test_graph_is_built_once():
@@ -90,12 +92,12 @@ def test_rebuild_graph():
 
 
 @pytest.mark.parametrize("name", ["dtype", "size", "file", "offset"])
-def test_host_buffer_fields_are_read_only(name):
+def test_host_buffer_fields_are_read_only(name: str):
     # a tensor checks its host buffer once, changing the host buffer afterwards would break that check
     x = ostr.zeros((2, 3))
     with pytest.raises(AttributeError):
-        setattr(x.host_buffer, name, getattr(x.host_buffer, name))
-    assert len(x.host_buffer) == 6
+        setattr(host_buffer(x), name, getattr(host_buffer(x), name))
+    assert len(host_buffer(x)) == 6
 
 
 def test_host_buffer_must_match_shape_and_dtype():
@@ -106,36 +108,23 @@ def test_host_buffer_must_match_shape_and_dtype():
         ostr.Tensor((2, 3), ostr.float64, host_buffer=buffer)
 
 
-def test_from_python():
-    assert ostr.from_python([[1.5, 2], [3, 4]]).dtype == ostr.float64
-    assert ostr.from_python([[1.5, 2], [3, 4]]).shape == (2, 2)
-    assert ostr.from_python(2.5, dtype=ostr.float32).host_buffer.to_values() == [2.5]
-    with pytest.raises(TypeError, match="expected a number"):
-        ostr.from_python([1.0, "a"])
-    with pytest.raises(TypeError, match="expected a number"):
-        ostr.from_python([True, False])
-
-
 def test_operation_node_is_checked():
-    from ostrich.ir import operation as op
-
     x = ostr.input((2,))
     with pytest.raises(ValueError, match="expects 1 inputs"):
-        ostr.Tensor((2,), ostr.float32, operation=op.Relu())
+        ostr.Tensor((2,), ostr.float32, operation=ostr.ir.operation.Relu())
     with pytest.raises(ValueError, match="relu gives float32"):
-        ostr.Tensor((3,), ostr.float32, prev=[x], operation=op.Relu())
+        ostr.Tensor((3,), ostr.float32, prev=[x], operation=ostr.ir.operation.Relu())
     with pytest.raises(ValueError, match="relu gives float32"):
-        ostr.Tensor((2,), ostr.float64, prev=[x], operation=op.Relu())
+        ostr.Tensor((2,), ostr.float64, prev=[x], operation=ostr.ir.operation.Relu())
     with pytest.raises(ValueError, match="no host buffer"):
-        ostr.Tensor((2,), ostr.float32, prev=[x], operation=op.Relu(), host_buffer=ostr.HostBuffer(ostr.float32, 2))
+        ostr.Tensor((2,), ostr.float32, prev=[x], operation=ostr.ir.operation.Relu(), host_buffer=ostr.HostBuffer(ostr.float32, 2))
     with pytest.raises(ValueError, match="can't have inputs"):
         ostr.Tensor((2,), ostr.float32, prev=[x])
-    assert ostr.Tensor((2,), ostr.float32, prev=[x], operation=op.Relu()).shape == (2,)
+    assert ostr.Tensor((2,), ostr.float32, prev=[x], operation=ostr.ir.operation.Relu()).shape == (2,)
 
 
 def test_values_are_read_only():
-    w = ostr.from_python([1.0, 2.0], dtype=ostr.float32)
+    buffer = host_buffer(ostr.from_python([1.0, 2.0], dtype=ostr.float32))
     with pytest.raises(TypeError):
-        w.host_buffer.load()[0] = 9
-    assert w.host_buffer.to_values() == [1.0, 2.0]
-    assert w.host_buffer.load().nbytes == 8
+        buffer.load()[0] = 9
+    assert buffer.to_values() == [1.0, 2.0]

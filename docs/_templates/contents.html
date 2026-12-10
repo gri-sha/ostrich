@@ -1,5 +1,5 @@
-{#- replaces alabaster's navigation: the sections of the current page, conf.py removes the page title from toc -#}
+{#- replaces alabaster's navigation: the pages of contents.rst, each with its sections (maxdepth 2), the same on every page -#}
 <h3>Contents</h3>
 <div class="contents">
-  {{ toc }}
+  {{ toctree(maxdepth=2, collapse=False, includehidden=True) }}
 </div>

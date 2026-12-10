@@ -37,3 +37,13 @@ div.sphinxsidebar div.contents ul {
     list-style: disc;
     padding-left: 1.2em;
 }
+
+/* pages and sections like the text of the page: alabaster makes them bigger (120% and 110%) */
+div.sphinxsidebar ul li.toctree-l1 > a,
+div.sphinxsidebar ul li.toctree-l2 > a {
+    font-size: 100%;
+}
+
+div.sphinxsidebar div.contents li.toctree-l1 {
+    margin-bottom: 0.5em;
+}

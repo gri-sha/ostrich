@@ -1,11 +1,12 @@
 """the three kinds of tensors of a graph: inputs (no values), weights (values held by the graph), operation outputs"""
 
 import pytest
+from conftest import host_buffer
 
 import ostrich as ostr
 
 
-def _graph():
+def _graph() -> tuple[ostr.Tensor, ostr.Tensor, ostr.Tensor, ostr.Tensor]:
     x = ostr.input((2, 3), label="x")
     w = ostr.rand((3, 4), label="w")
     b = ostr.zeros((4,), label="b")
@@ -27,7 +28,7 @@ def test_kinds():
     graph = y.graph
     assert graph.inputs() == [x]
     # a host buffer that is not loaded yet (zeros) still holds values, so b is a weight
-    assert not b.host_buffer.is_loaded()
+    assert not host_buffer(b).is_loaded()
     assert graph.weights() == [w, b]
     assert len(graph.operations()) == 3
     # every tensor is exactly one of the three kinds
@@ -58,23 +59,30 @@ def test_tensor_label_must_be_unique():
         (a + b).graph.tensor("same")
 
 
+def test_graph_needs_an_output():
+    with pytest.raises(ValueError, match="at least one output"):
+        ostr.ir.Graph([])
+
+
 def test_declared_inputs_keep_their_order():
     a = ostr.input((2,), label="a")
     b = ostr.input((2,), label="b")
     unused = ostr.input((2,), label="unused")
-    graph = ostr.Graph([b - a], inputs=[a, b, unused])
+    graph = ostr.ir.Graph([b - a], inputs=[a, b, unused])
     assert graph.inputs() == [a, b, unused]
     assert graph.tensor("unused") is unused
     # without inputs, they are the ones the outputs use, in the order they are found
-    assert ostr.Graph([b - a]).inputs() == [b, a]
+    assert ostr.ir.Graph([b - a]).inputs() == [b, a]
 
 
 def test_declared_inputs_are_checked():
     a = ostr.input((2,), label="a")
     b = ostr.input((2,), label="b")
-    with pytest.raises(ValueError, match="not declared"):
-        ostr.Graph([a + b], inputs=[a])
+    with pytest.raises(ValueError, match="non-input tensor"):
+        ostr.ir.Graph([a + b], inputs=[a])
     with pytest.raises(ValueError, match="twice"):
-        ostr.Graph([a + b], inputs=[a, b, a])
-    with pytest.raises(ValueError, match="declared as an input"):
-        ostr.Graph([a + b], inputs=[a, b, ostr.zeros((2,))])
+        ostr.ir.Graph([a + b], inputs=[a, b, a])
+    with pytest.raises(ValueError, match="initialized HostBuffer"):
+        ostr.ir.Graph([a + b], inputs=[a, b, ostr.zeros((2,))])
+    with pytest.raises(ValueError, match="output of an operation"):
+        ostr.ir.Graph([a + b], inputs=[a, b, a - b])

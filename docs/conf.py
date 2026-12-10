@@ -1,6 +1,10 @@
+import re
+
 project = "ostrich"
 extensions = ["sphinx.ext.autodoc", "sphinx.ext.viewcode"]
 html_theme = "alabaster"
+# the name in the browser tab, _templates/layout.html shows only it, without the page title in front
+html_title = "ostrich docs"
 html_show_copyright = False
 # no "Page source" link in the footer
 html_show_sourcelink = False
@@ -14,20 +18,28 @@ html_css_files = ["sidebar.css"]
 # show_powered_by: no "Powered by Sphinx & Alabaster" in the footer
 html_theme_options = {"sidebar_width": "300px", "page_width": "1040px", "show_powered_by": False}
 
-# the sidebar has only the contents of the page, see _templates/contents.html
+# contents.rst lists the pages, the sidebar shows them with their sections on every page, see _templates/contents.html
+# the docs still open on index.rst (index.html), the Getting started page
+root_doc = "contents"
+# pages and their sections are numbered by the toctree of contents.rst (:numbered: 2, so 1.2 but no 1.2.1),
+# written 1.2 and not 1.2. (the default)
+html_secnumber_suffix = " "
 templates_path = ["_templates"]
 html_sidebars = {"**": ["contents.html"]}
 
 
-def _sections_only(app, pagename, templatename, context, doctree):
-    # the page's table of contents is a list with one item, the page title, and the sections nested in it:
-    #   <ul><li><a href="#">ostrich</a><ul> sections </ul></li></ul>
-    # the sidebar shows only the inner list of sections
-    toc = context.get("toc", "")
-    start = toc.find("<ul>", toc.find("</a>"))
-    end = toc.rfind("</ul>", 0, toc.rfind("</ul>"))
-    context["toc"] = toc[start : end + len("</ul>")] if start != -1 else ""
+def _sidebar_without_numbers(app, pagename, templatename, context, doctree):
+    # the numbers are only for the headings of the pages, the sidebar shows the names alone:
+    # toctree() writes them inside each link, <a href="#what-is-it">1.1 What is it?</a>, so they are cut from its html
+    toctree = context.get("toctree")
+    if toctree is None:
+        return
+
+    def toctree_without_numbers(**options):
+        return re.sub(r"(<a [^>]*>)[\d.]+ ", r"\1", toctree(**options))
+
+    context["toctree"] = toctree_without_numbers
 
 
 def setup(app):
-    app.connect("html-page-context", _sections_only)
+    app.connect("html-page-context", _sidebar_without_numbers)

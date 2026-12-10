@@ -23,7 +23,7 @@ class UnsupportedOpsError(NotImplementedError):
         super().__init__(f"{Path(path).name} uses ops that ostrich doesn't support yet: {', '.join(sorted(self.op_types))}")
 
 
-def load_onnx(path: str | Path, input_shapes: dict[str, Any] | None = None) -> Graph:
+def load(path: str | Path, input_shapes: dict[str, Any] | None = None) -> Graph:
     # the graph of the onnx file, its tensors are labeled with their onnx names:
     #  - graph.inputs(): the onnx inputs, without values
     #  - graph.weights(): the onnx initializers, with lazy buffers that point into the file
@@ -38,8 +38,6 @@ def load_onnx(path: str | Path, input_shapes: dict[str, Any] | None = None) -> G
 class _Importer:
     def __init__(self, proto: OnnxModel, input_shapes: dict[str, Any]) -> None:
         self.proto = proto
-        if proto.graph is None:
-            raise ValueError(f"{proto.path} has no graph")
         self.graph = proto.graph
         self.opset = proto.opset_import.get("", proto.opset_import.get("ai.onnx", 1))
         self.input_shapes = input_shapes

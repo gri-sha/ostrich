@@ -1,9 +1,24 @@
-"""onnx models for the tests, downloaded into tests/models/ the first time a test needs them"""
+"""helpers shared by the tests, and onnx models, downloaded into tests/models/ the first time a test needs them"""
 
 import urllib.request
 from pathlib import Path
 
 import pytest
+
+import ostrich as ostr
+
+
+# a tensor's host_buffer and operation can be None (inputs, operation outputs, weights),
+# these check which kind the test expects, so the type checker knows the value is not None
+def host_buffer(tensor: ostr.Tensor) -> ostr.HostBuffer:
+    assert tensor.host_buffer is not None, f"{tensor} has no host buffer, it is not a weight"
+    return tensor.host_buffer
+
+
+def operation(tensor: ostr.Tensor) -> ostr.ir.operation.Operation:
+    assert tensor.operation is not None, f"{tensor} has no operation, it is an input or a weight"
+    return tensor.operation
+
 
 MODELS_FOLDER = Path(__file__).parent / "models"
 
@@ -22,7 +37,18 @@ MODEL_URLS = {
 MODEL_NAMES = list(MODEL_URLS)
 
 
-def model_path(name):
+@pytest.fixture(scope="session")
+def small_model(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    # the path of the tiny model of onnx_models.py, built once for the whole run, the tests only read it
+    # onnx is imported here and not at the top, so tests that don't need onnx run without it
+    pytest.importorskip("onnx")
+    from onnx_models import build_small_model
+
+    return build_small_model(tmp_path_factory.mktemp("small"))
+
+
+def model_path(name: str) -> Path:
+    # name: a key of MODEL_URLS, e.g. "mnist-12"
     path = MODELS_FOLDER / f"{name}.onnx"
     if path.exists():
         return path

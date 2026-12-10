@@ -13,7 +13,7 @@ fi
 
 # everything is already installed in the image, this only adds ostrich itself
 uv sync --locked --group bench-cu13
-uv run python -m ostrich.system
+uv run python -m ostrich.sys
 uv run python benchmark/examples/download_models.py
 
 for notebook in torch_compile xla onnxruntime tensorrt; do

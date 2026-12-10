@@ -30,7 +30,7 @@ y.graph.display(view=True)  # the graph as an image, needs graphviz (see Install
 An ONNX file gives the same kind of graph:
 
 ```python
-graph = ostr.load_onnx("mnist-12.onnx")
+graph = ostr.onnx.load("mnist-12.onnx")
 print(graph)
 ```
 

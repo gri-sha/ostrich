@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, Literal
 
 from ostrich.explain import style
 from ostrich.ir.operation import Operation
-from ostrich.system import find
+from ostrich.sys import find
 
 # graph.py imports this file for Graph.display, see the same import in ostrich/ir/graph.py
-# graphviz is optional, render() imports it, print(graph) shows a graph as text without it
+# graphviz is optional, _render() imports it, print(graph) shows a graph as text without it
 if TYPE_CHECKING:
     import graphviz
 
@@ -27,7 +27,7 @@ DIRECTIONS: dict[str, str] = {
 }
 
 
-def render(
+def _render(
     graph: Graph,
     direction: Direction = "down",
     path: str | Path | None = None,

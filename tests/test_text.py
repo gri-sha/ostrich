@@ -2,14 +2,14 @@
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 import ostrich as ostr
-from ostrich.ir import compiled_graph
 
 
-def _example():
+def _example() -> ostr.Tensor:
     x = ostr.input((2, 3), label="x")
     w = ostr.rand((3, 4), label="w")
     y = (x @ w).relu()
@@ -34,27 +34,27 @@ def test_graph_text():
 def test_compiled_header():
     graph = _example().graph
     text = str(graph["o0"])
-    # the name as written in LEVELS, not as it was asked for
-    assert text.startswith("compiled graph O0: no optimizations\ninputs\n")
+    # the name in lowercase, however it was written
+    assert text.startswith("CompiledGraph 'o0': no optimizations\ninputs\n")
     assert text.endswith(graph.text())
     assert graph["O0"].text() == text
 
 
-def test_compiled_header_with_log(monkeypatch):
-    def rewrite(graph, log):
+def test_compiled_header_with_log(monkeypatch: pytest.MonkeyPatch):
+    def rewrite(graph: ostr.ir.Graph, log: list[str]) -> ostr.ir.Graph:
         log.append("nothing changed")
-        return ostr.Graph(graph.outputs)
+        return ostr.ir.Graph(graph.outputs)
 
-    monkeypatch.setitem(compiled_graph.REWRITES, "first", rewrite)
-    monkeypatch.setitem(compiled_graph.REWRITES, "second", rewrite)
+    monkeypatch.setitem(ostr.ir.compiled_graph.REWRITES, "first", rewrite)
+    monkeypatch.setitem(ostr.ir.compiled_graph.REWRITES, "second", rewrite)
     graph = _example().graph
     graph.compile(["first"], name="Mine")
     graph.compile(["first"], name="other")
     lines = graph["mine"].text().splitlines()
-    assert lines[:2] == ["compiled graph Mine, other: first", "  first: nothing changed"]
+    assert lines[:2] == ["CompiledGraph 'mine', 'other': first", "  first: nothing changed"]
     # a version compiled without a name
     lines = graph.compile(["first", "second"]).text().splitlines()
-    assert lines[:3] == ["compiled graph: first, second", "  first: nothing changed", "  second: nothing changed"]
+    assert lines[:3] == ["CompiledGraph: first, second", "  first: nothing changed", "  second: nothing changed"]
 
 
 def test_parameters_and_unnamed():
@@ -83,24 +83,19 @@ def test_generated_names_skip_labels():
     assert lines[6] == "  %2  float32[2]  = sub(%0, %1)"
 
 
-def test_graph_needs_an_output():
-    with pytest.raises(ValueError, match="at least one output"):
-        ostr.Graph([])
-
-
 def test_empty_sections_and_scalar():
     x = ostr.input((), label="x")
     lines = str(x.graph).splitlines()
     assert lines == ["inputs", "  x  float32[]", "weights", "  (none)", "operations", "  (none)", "outputs", "  x"]
 
 
-def test_weight_locations(tmp_path):
+def test_weight_locations(tmp_path: Path):
     zeros = ostr.zeros((2,), label="z")
     loaded = ostr.from_python([1.0, 2.0], label="m")
     path = tmp_path / "weights.bin"
     path.write_bytes(bytes(16))
     on_file = ostr.from_host_buffer((2,), ostr.HostBuffer.from_file(ostr.float64, path, 0, 16), label="f")
-    text = str(ostr.Graph([zeros, loaded, on_file]))
+    text = str(ostr.ir.Graph([zeros, loaded, on_file]))
     assert "z  float32[2]  (zeros)" in text
     assert "m  float64[2]  (in memory)" in text
     assert "f  float64[2]  (file weights.bin @ 0)" in text
@@ -113,9 +108,7 @@ def test_import_does_not_load_graphviz():
     assert result.returncode == 0, result.stderr
 
 
-def test_display_without_graphviz(monkeypatch):
-    from ostrich.explain import render
-
-    monkeypatch.setattr(render, "find", lambda name: {"found": False})
+def test_display_without_graphviz(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(ostr.explain.render, "find", lambda name: {"found": False})
     with pytest.raises(RuntimeError, match="print\\(graph\\)"):
         _example().graph.display()

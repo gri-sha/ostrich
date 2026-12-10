@@ -1,6 +1,7 @@
 """from_numpy and from_torch: the ostrich tensor holds the same values, in row-major order, in memory it owns"""
 
 import pytest
+from conftest import host_buffer
 
 import ostrich as ostr
 
@@ -10,15 +11,15 @@ DTYPES = ["float64", "float32", "float16"]
 VALUES = [[1.5, -2.0, 3.25], [0.0, 4.0, -0.5]]
 
 
-def _values(tensor):
-    return tensor.host_buffer.to_values()
+def _values(tensor: ostr.Tensor) -> list[float]:
+    return host_buffer(tensor).to_values()
 
 
 # ---------- numpy
 
 
 @pytest.mark.parametrize("name", DTYPES)
-def test_from_numpy_dtypes(name):
+def test_from_numpy_dtypes(name: str):
     np = pytest.importorskip("numpy")
     array = np.array(VALUES, dtype=name)
     tensor = ostr.from_numpy(array)
@@ -41,7 +42,7 @@ def test_from_numpy_converts_dtype():
     array = np.array(VALUES, dtype="float64")
     tensor = ostr.from_numpy(array, dtype=ostr.float32)
     assert tensor.dtype == ostr.float32
-    assert tensor.host_buffer.nbytes() == 6 * 4
+    assert host_buffer(tensor).nbytes() == 6 * 4
     assert _values(tensor) == array.flatten().tolist()
 
 
@@ -68,7 +69,7 @@ def test_from_numpy_scalar_and_empty():
 
 
 @pytest.mark.parametrize("name", DTYPES)
-def test_from_torch_dtypes(name):
+def test_from_torch_dtypes(name: str):
     torch = pytest.importorskip("torch")
     source = torch.tensor(VALUES, dtype=getattr(torch, name))
     tensor = ostr.from_torch(source)
@@ -90,7 +91,7 @@ def test_from_torch_converts_dtype():
     source = torch.tensor(VALUES, dtype=torch.float64)
     tensor = ostr.from_torch(source, dtype=ostr.float32)
     assert tensor.dtype == ostr.float32
-    assert tensor.host_buffer.nbytes() == 6 * 4
+    assert host_buffer(tensor).nbytes() == 6 * 4
     assert _values(tensor) == source.flatten().tolist()
 
 
@@ -126,3 +127,13 @@ def test_from_torch_gpu():
     source = torch.tensor(VALUES, device="cuda")
     tensor = ostr.from_torch(source)
     assert _values(tensor) == source.cpu().flatten().tolist()
+
+
+def test_from_python():
+    assert ostr.from_python([[1.5, 2], [3, 4]]).dtype == ostr.float64
+    assert ostr.from_python([[1.5, 2], [3, 4]]).shape == (2, 2)
+    assert _values(ostr.from_python(2.5, dtype=ostr.float32)) == [2.5]
+    with pytest.raises(TypeError, match="expected a number"):
+        ostr.from_python([1.0, "a"])
+    with pytest.raises(TypeError, match="expected a number"):
+        ostr.from_python([True, False])

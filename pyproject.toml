@@ -103,5 +103,5 @@ quote-style = "double"
 
 # type checker, the python version comes from requires-python
 [tool.ty.src]
-# only the package for now, tests and benchmarks use onnx, numpy and torch untyped
-include = ["ostrich"]
+# the package and its tests, the benchmarks are notebooks and scripts for the gpu machines
+include = ["ostrich", "tests"]

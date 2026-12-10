@@ -1,31 +1,37 @@
 """the ostrich onnx parser against the onnx package: both read the same file, everything must be the same"""
 
+from __future__ import annotations
+
 import math
 import random
+from collections.abc import Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+from conftest import MODEL_NAMES, model_path
+
+import ostrich as ostr
 
 onnx = pytest.importorskip("onnx")
 
-from conftest import MODEL_NAMES, model_path  # noqa: E402
-from onnx import helper, numpy_helper  # noqa: E402
-from onnx_models import build_small_model  # noqa: E402
-
-from ostrich.core.dtype import DType  # noqa: E402
-from ostrich.core.host_buffer import HostBuffer  # noqa: E402
-from ostrich.onnx.proto import parse_model  # noqa: E402
+# the onnx types, only for the type checker: when onnx is missing the tests are skipped above
+if TYPE_CHECKING:
+    from onnx import TensorProto, ValueInfoProto
 
 FLOAT_TYPES = (1, 10, 11)  # float32, float16, float64
 
 
+# every test that takes path runs once for each model
 @pytest.fixture(params=MODEL_NAMES + ["small"])
-def path(request, tmp_path):
+def path(request: pytest.FixtureRequest) -> Path:
     if request.param == "small":
-        return build_small_model(tmp_path)
+        return request.getfixturevalue("small_model")
     return model_path(request.param)
 
 
-def _onnx_shape(value_info):
+def _onnx_shape(value_info: ValueInfoProto) -> tuple[int | None, list[int | str | None] | None]:
+    # (elem type, shape) the way ostrich stores them: a dim is a size, a symbolic name like "batch", or None if unknown
     if not value_info.type.HasField("tensor_type"):
         return None, None
     tensor_type = value_info.type.tensor_type
@@ -42,7 +48,7 @@ def _onnx_shape(value_info):
     return tensor_type.elem_type, shape
 
 
-def _check_value_infos(ours, theirs):
+def _check_value_infos(ours: list[ostr.onnx.proto.OnnxValueInfo], theirs: Sequence[ValueInfoProto]) -> None:
     assert len(ours) == len(theirs)
     for info, expected in zip(ours, theirs, strict=True):
         elem_type, shape = _onnx_shape(expected)
@@ -51,15 +57,18 @@ def _check_value_infos(ours, theirs):
         assert info.shape == shape, info.name
 
 
-def _host_buffer(tensor):
+def _host_buffer(tensor: ostr.onnx.proto.OnnxTensor) -> ostr.HostBuffer:
     # the host buffer ostrich builds for a weight, lazy if the data is in a file
-    dtype = DType.from_onnx(tensor.data_type)
+    dtype = ostr.DType.from_onnx(tensor.data_type)
     if tensor.is_in_file():
-        return HostBuffer.from_file(dtype, tensor.file, tensor.offset, tensor.nbytes)
-    return HostBuffer.from_bytes(tensor.data, dtype)
+        assert tensor.file is not None
+        return ostr.HostBuffer.from_file(dtype, tensor.file, tensor.offset, tensor.nbytes)
+    assert tensor.data is not None
+    return ostr.HostBuffer.from_bytes(tensor.data, dtype)
 
 
-def _sample_indices(count):
+def _sample_indices(count: int) -> list[int]:
+    # which of the count values of a tensor are compared: the first 10, the last 10 and 10 random ones
     indices = list(range(min(10, count))) + list(range(max(count - 10, 0), count))
     generator = random.Random(0)
     for _ in range(10):
@@ -67,7 +76,7 @@ def _sample_indices(count):
     return indices
 
 
-def _check_tensor(tensor, expected):
+def _check_tensor(tensor: ostr.onnx.proto.OnnxTensor, expected: TensorProto) -> None:
     # expected is an onnx TensorProto, its values are read with numpy_helper, which also follows external data
     assert tensor.name == expected.name
     assert tensor.dims == list(expected.dims), tensor.name
@@ -75,8 +84,9 @@ def _check_tensor(tensor, expected):
 
     folder = None
     if expected.data_location == onnx.TensorProto.EXTERNAL:
+        assert tensor.file is not None, tensor.name
         folder = str(tensor.file.parent)
-    array = numpy_helper.to_array(expected, base_dir=folder or "")
+    array = onnx.numpy_helper.to_array(expected, base_dir=folder or "")
     assert tensor.read_bytes() == array.tobytes(), tensor.name
 
     expected_values = array.ravel().tolist()
@@ -91,8 +101,8 @@ def _check_tensor(tensor, expected):
         assert values[index] == expected_values[index], f"{tensor.name}[{index}]"
 
 
-def test_metadata(path):
-    ours = parse_model(path)
+def test_metadata(path: Path):
+    ours = ostr.onnx.parse_model(path)
     theirs = onnx.load(path, load_external_data=False)
     assert ours.ir_version == theirs.ir_version
     assert ours.producer_name == theirs.producer_name
@@ -106,21 +116,21 @@ def test_metadata(path):
     assert ours.graph.doc_string == theirs.graph.doc_string
 
 
-def test_graph_inputs_outputs(path):
-    ours = parse_model(path).graph
+def test_graph_inputs_outputs(path: Path):
+    ours = ostr.onnx.parse_model(path).graph
     theirs = onnx.load(path, load_external_data=False).graph
     _check_value_infos(ours.inputs, theirs.input)
     _check_value_infos(ours.outputs, theirs.output)
 
 
-def test_value_info(path):
-    ours = parse_model(path).graph
+def test_value_info(path: Path):
+    ours = ostr.onnx.parse_model(path).graph
     theirs = onnx.load(path, load_external_data=False).graph
     _check_value_infos(ours.value_info, theirs.value_info)
 
 
-def test_nodes(path):
-    ours = parse_model(path).graph
+def test_nodes(path: Path):
+    ours = ostr.onnx.parse_model(path).graph
     theirs = onnx.load(path, load_external_data=False).graph
     assert len(ours.nodes) == len(theirs.node)
     for node, expected in zip(ours.nodes, theirs.node, strict=True):
@@ -132,7 +142,7 @@ def test_nodes(path):
         assert list(node.attributes) == [attribute.name for attribute in expected.attribute], node.name
         for attribute in expected.attribute:
             value = node.attributes[attribute.name]
-            expected_value = helper.get_attribute_value(attribute)
+            expected_value = onnx.helper.get_attribute_value(attribute)
             if attribute.type == onnx.AttributeProto.TENSOR:
                 _check_tensor(value, expected_value)
             elif attribute.type == onnx.AttributeProto.STRING:
@@ -143,16 +153,16 @@ def test_nodes(path):
                 assert value == expected_value, f"{node.name}.{attribute.name}"
 
 
-def test_initializers(path):
-    ours = parse_model(path).graph
+def test_initializers(path: Path):
+    ours = ostr.onnx.parse_model(path).graph
     theirs = onnx.load(path, load_external_data=False).graph
     assert [tensor.name for tensor in ours.initializers] == [tensor.name for tensor in theirs.initializer]
     for tensor, expected in zip(ours.initializers, theirs.initializer, strict=True):
         _check_tensor(tensor, expected)
 
 
-def test_weights_are_lazy(path):
-    for tensor in parse_model(path).graph.initializers:
+def test_weights_are_lazy(path: Path):
+    for tensor in ostr.onnx.parse_model(path).graph.initializers:
         if tensor.data_type not in FLOAT_TYPES or not tensor.is_in_file():
             continue
         buffer = _host_buffer(tensor)
@@ -164,9 +174,9 @@ def test_weights_are_lazy(path):
         assert buffer.is_loaded()
 
 
-def test_small_model_details(tmp_path):
+def test_small_model_details(small_model: Path):
     # the cases built on purpose in onnx_models.py
-    model = parse_model(build_small_model(tmp_path))
+    model = ostr.onnx.parse_model(small_model)
     tensors = {tensor.name: tensor for tensor in model.graph.initializers}
 
     assert tensors["shape"].read_values() == [-1, 4]
@@ -177,6 +187,6 @@ def test_small_model_details(tmp_path):
 
     # every tensor is in the .data file, one after the other
     for tensor in tensors.values():
-        assert tensor.file == tmp_path / "small.onnx.data"
+        assert tensor.file == small_model.parent / "small.onnx.data"
     assert _host_buffer(tensors["half"]).to_values() == [0.5, -1.25, 3.0]
     assert _host_buffer(tensors["double"]).to_values() == [1.0, -2.5, 1e-300, 7.0]

@@ -8,7 +8,7 @@ import numpy as np
 import onnx
 import onnxruntime as ort
 
-from ostrich.system import sys_info
+import ostrich as ostr
 
 MODELS_FOLDER = Path(__file__).parent / "models"
 OUT_FOLDER = Path(__file__).parent / "out"
@@ -55,8 +55,8 @@ def check(outputs, expected, rtol=1e-4, atol=1e-5):
 
 def show_system(**frameworks):
     # frameworks: name=version of the compilers used in the notebook, e.g. torch=torch.__version__
-    info = sys_info()
-    for name in ["os", "python", "gpu", "cuda_driver", "cuda_runtime", "cublaslt", "cudnn", "nvcc"]:
+    info = ostr.sys.info()
+    for name in ["os", "python", "gpu", "cuda_driver", "nvrtc", "cuda_runtime", "cublas", "cublaslt", "cudnn", "nvcc"]:
         component = info[name]
         if not component["found"]:
             print(f"{name:14} not found")

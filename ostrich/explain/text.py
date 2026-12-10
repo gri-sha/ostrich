@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from ostrich.ir.graph import Graph
 
 
-def graph_text(graph: Graph) -> str:
+def _graph_text(graph: Graph) -> str:
     names = _names(graph)
     name_width = max(len(name) for name in names.values())
     type_width = max(len(_type(tensor)) for tensor in graph.tensors)

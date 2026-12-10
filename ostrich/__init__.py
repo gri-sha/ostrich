@@ -8,7 +8,9 @@ y = (x @ w).relu()
 y.graph.display()
 """
 
-from ostrich import system
+# only the tensors, their data and the functions that create them are here, the rest is reached through its package:
+# ostr.onnx.load(...), ostr.ir.Graph, ostr.sys.info()
+from ostrich import explain, ir, onnx, sys
 from ostrich.core.dtype import DType
 from ostrich.core.host_buffer import HostBuffer
 from ostrich.core.tensor import (
@@ -26,11 +28,6 @@ from ostrich.core.tensor import (
     rand,
     zeros,
 )
-from ostrich.explain.render import render
-from ostrich.ir.compiled_graph import CompiledGraph
-from ostrich.ir.graph import Graph
-from ostrich.onnx import load_onnx
-from ostrich.system import sys_info
 
 # shortcuts, so that one can write ostr.float32 instead of ostr.DType.float32
 float64 = DType.float64
@@ -54,17 +51,14 @@ __all__ = [
     "from_numpy",
     "from_torch",
     "from_host_buffer",
-    "load_onnx",
     # operations that are functions, the others are tensor methods and operators
     "conv2d",
     "max_pool2d",
     "avg_pool2d",
     "batch_norm",
-    # graph and rendering
-    "Graph",
-    "CompiledGraph",
-    "render",
-    # information about the machine
-    "system",
-    "sys_info",
+    # the other packages
+    "explain",
+    "ir",
+    "onnx",
+    "sys",
 ]

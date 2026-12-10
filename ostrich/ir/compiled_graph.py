@@ -4,13 +4,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ostrich.explain.render import Direction
-
 # graph.py imports this file to create the compiled versions, see the same import in ostrich/ir/graph.py
 # graphviz is optional, it is imported only when a graph is displayed
+# explain.render imports ostrich.ir, so Direction is imported only for the type checker
 if TYPE_CHECKING:
     import graphviz
 
+    from ostrich.explain.render import Direction
     from ostrich.ir.graph import Graph
 
 # rewrites: optimization name -> function that takes a graph and returns the rewritten graph,
@@ -25,8 +25,8 @@ LEVELS: dict[str, tuple[str, ...]] = {
 
 
 class CompiledGraph:
-    # the result of compiling a graph with one list of optimizations: the rewritten graph and, later, the plan to run it
-    # only a description in host memory, the gpu side will be a separate object, so many versions can be kept
+    # the result of compiling a graph with one list of optimizations:
+    # the rewritten graph and, later, the plan to run it
 
     def __init__(self, source: Graph, optimizations: tuple[str, ...]) -> None:
         for optimization in optimizations:
@@ -56,15 +56,19 @@ class CompiledGraph:
         show_inputs: bool = True,
         view: bool = False,
     ) -> graphviz.Digraph:
-        # displays the rewritten graph, see ostrich.explain.render.render
+        # displays the rewritten graph, see ostrich.explain.render._render
         return self.graph.display(direction, path, format, show_shapes, show_parameters, show_inputs, view)
 
     def text(self) -> str:
         # the names of this version, its optimizations and what each one changed, then the rewritten graph:
-        #   compiled graph O1: fuse_elementwise
+        #   CompiledGraph 'o1': fuse_elementwise
         #     fuse_elementwise: add + relu -> fused_add_relu (y)
-        names = " " + ", ".join(self.source.version_names(self.optimizations))
-        header = [f"compiled graph{names.rstrip()}: {', '.join(self.optimizations) or 'no optimizations'}"]
+        # a version compiled without a name: CompiledGraph: fuse_elementwise
+        title = "CompiledGraph"
+        names = self.source.version_names(self.optimizations)
+        if names:
+            title += " " + ", ".join(f"'{name}'" for name in names)
+        header = [f"{title}: {', '.join(self.optimizations) or 'no optimizations'}"]
         for optimization, changes in self.log.items():
             header += [f"  {optimization}: {change}" for change in changes]
         return "\n".join(header) + "\n" + self.graph.text()

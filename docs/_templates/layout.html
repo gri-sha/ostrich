@@ -1,0 +1,3 @@
+{# the theme's layout, only the browser tab title changes: "ostrich docs" instead of "ostrich — ostrich documentation" #}
+{% extends "!layout.html" %}
+{% block htmltitle %}<title>{{ docstitle|e }}</title>{% endblock %}

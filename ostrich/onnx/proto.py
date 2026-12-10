@@ -63,7 +63,8 @@ class OnnxModel:
         self.doc_string = ""
         self.opset_import: dict[str, int] = {}  # domain -> version, "" is the default onnx domain
         self.metadata_props: dict[str, str] = {}
-        self.graph: OnnxGraph | None = None
+        # declared without a value: parse_model sets it, or fails for a file without a graph
+        self.graph: OnnxGraph
 
     def __repr__(self) -> str:
         return f"OnnxModel(path={str(self.path)!r}, ir_version={self.ir_version}, opset={self.opset_import}, producer={self.producer_name!r})"
@@ -155,6 +156,7 @@ class OnnxTensor:
 def parse_model(path: str | Path) -> OnnxModel:
     path = Path(path)
     model = OnnxModel(path)
+    graph: OnnxGraph | None = None
     with open(path, "rb") as f:
         if path.stat().st_size == 0:
             raise ValueError(f"{path} is empty")
@@ -174,7 +176,7 @@ def parse_model(path: str | Path) -> OnnxModel:
                 elif number == 6:
                     model.doc_string = wire.read_string(data, start, end)
                 elif number == 7:
-                    model.graph = _parse_graph(data, start, end, path)
+                    graph = _parse_graph(data, start, end, path)
                 elif number == 8:
                     domain, version = _parse_opset(data, start, end)
                     model.opset_import[domain] = version
@@ -183,8 +185,9 @@ def parse_model(path: str | Path) -> OnnxModel:
                     model.metadata_props[key] = value
         finally:
             data.close()
-    if model.graph is None:
+    if graph is None:
         raise ValueError(f"{path} has no graph, is it an onnx model?")
+    model.graph = graph
     return model
 
 

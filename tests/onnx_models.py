@@ -3,12 +3,15 @@ negative ints (-1 in a reshape shape, axis=-1), weights in an external .data fil
 a symbolic input dim and metadata_props
 """
 
+from pathlib import Path
+
 import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
 
 
-def build_small_model(folder):
+def build_small_model(folder: Path) -> Path:
+    # saves small.onnx and its weights small.onnx.data in folder, returns the path of small.onnx
     weight = numpy_helper.from_array(np.arange(8, dtype=np.float32) / 7, name="W")
     shape = numpy_helper.from_array(np.array([-1, 4], dtype=np.int64), name="shape")
     half = numpy_helper.from_array(np.array([0.5, -1.25, 3.0], dtype=np.float16), name="half")

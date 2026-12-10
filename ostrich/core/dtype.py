@@ -5,7 +5,7 @@ from enum import Enum
 from functools import cache
 from typing import Any
 
-from ostrich.system import find
+from ostrich.sys import find
 
 
 class DType(Enum):
